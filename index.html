@@ -77,7 +77,17 @@
                         </div>
                     </div>
                 </section>
+            <form id="entryForm" class="entry-form">
+                        <label for="entryDate">Add earnings for a day:</label>
+                        <div class="entryRow">
+                            <input type="date" id="entryDate" required>
+                            <input type="number" id="entryAmount" placeholder="Amount" min="0.01" step ="0.01" required>
+                            <button type="submit" class="btn primary">Add</button>
+                        </div>
+                        <p id="entryMessage" class="entry-message"></p>
+                    </form>
         </div>
+
     </main>
 
     <script src="index.js"></script>

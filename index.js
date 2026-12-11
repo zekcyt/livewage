@@ -9,17 +9,22 @@ const earningsData = {
     "2026-11-02": 42.80,
     "2026-11-05": 78.75,
     "2026-11-06": 22.50,
+    "2026-11-08": 36.50,
 }
 
 function formatDate(date) {
-    return date.toISOString().split('T')[0];
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
 }
 
-function getLevel(amount) {
-    if (!amount || amount === 0) return 0;
-    if (amount < 40) return 1;
-    if (amount < 60) return 2;
-    if (amount < 80) return 3;
+function getLevel(amount, max) {
+    if (!amount || max === 0) return 0;
+    const ratio = amount / max;
+    if (ratio < 0.25) return 1;
+    if (ratio < 0.5) return 2;
+    if (ratio < 0.75) return 3;
     return 4;
 }
 
@@ -28,25 +33,49 @@ function renderCalendar() {
     if (!calendarGrid) return;
     calendarGrid.innerHTML = '';
 
+    const earningsData = loadEarnings();
+    const maxAmount = Math.max(...Object.values(earningsData), 0);
+
     const today = new Date();
     const totalDays = 365;
 
     for (let i = totalDays - 1; i >= 0; i--) {
-        const d = new Date();
+        const d = new Date(today);
         d.setDate(today.getDate() - i);
 
         const dateStr = formatDate(d);
         const amount = earningsData[dateStr] || 0;
-     
-        const level = getLevel(amount);
+        const level = getLevel(amount, maxAmount); 
     
         const square = document.createElement('div');
-        square.classList.add('square')
+        square.classList.add('square');
         square.dataset.level = level;
         square.title = `${dateStr}: $${amount.toFixed(2)}`;
 
         calendarGrid.appendChild(square);
     }
+    calendarGrid.scrollLeft = calendarGrid.scrollWidth;
+}
+
+const STORAGE_KEY = 'earnings';
+
+function loadEarnings() {
+    try {
+        return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+    } catch {
+        return {};
+    }
+}
+
+function saveEarnings(data) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+}
+
+function addEarnings(dateStr, amount) {
+    const data = loadEarnings();
+    const current = data[dateStr] || 0;
+    data[dateStr] = Math.round((current + amount) * 100) / 100;
+    saveEarnings(data);
 }
 
 document.addEventListener('DOMContentLoaded', renderCalendar);
@@ -62,11 +91,39 @@ wageBtn.addEventListener('click', () => {
 calendarBtn.addEventListener('click', () => {
     wageSection.style.display = 'none';
     calendarSection.style.display = 'block';
+    renderCalendar();
     
     calendarBtn.classList.add('active');
     wageBtn.classList.remove('active');
 });
 
+const entryForm = document.getElementById('entryForm');
+const entryDate = document.getElementById('entryDate');
+const entryAmount = document.getElementById('entryAmount');
+const entryMessage = document.getElementById('entryMessage');
+
+entryDate.value = formatDate(new Date());
+entryDate.max = formatDate(new Date());
+
+entryForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+
+    const dateStr = entryDate.value;
+    const amount = parseFloat(entryAmount.value);
+
+    if (!dateStr || !(amount > 0)) {
+        entryMessage.textContent = 'Please enter a valid date and amount.';
+        return;
+    }
+
+    addEarnings(dateStr, amount);
+    renderCalendar();
+
+    entryMessage.textContent = `Added $${amount.toFixed(2)} for ${dateStr}.`;
+    entryAmount.value = '';
+    entryAmount.focus();
+
+});
 
 class Stopwatch {
     constructor() {
@@ -201,4 +258,5 @@ window.addEventListener('DOMContentLoaded', () => {
         });
 
 });
+
 
