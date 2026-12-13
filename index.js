@@ -4,14 +4,6 @@ const calendarBtn = document.getElementById('showCalendarBtn');
 const wageSection = document.getElementById('wageSection');
 const calendarSection = document.getElementById('calendarSection');
 
-//temp testing data for calendar
-const earningsData = {
-    "2026-11-02": 42.80,
-    "2026-11-05": 78.75,
-    "2026-11-06": 22.50,
-    "2026-11-08": 36.50,
-}
-
 function formatDate(date) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0');
@@ -33,7 +25,7 @@ function renderCalendar() {
     if (!calendarGrid) return;
     calendarGrid.innerHTML = '';
 
-    const earningsData = loadEarnings();
+    const earningsData = totalsByDay();
     const maxAmount = Math.max(...Object.values(earningsData), 0);
 
     const today = new Date();
@@ -57,28 +49,70 @@ function renderCalendar() {
     calendarGrid.scrollLeft = calendarGrid.scrollWidth;
 }
 
-const STORAGE_KEY = 'earnings';
+const db = supabase.createClient(SUBABASE_URL, SUPABASE_KEY);
 
-function loadEarnings() {
-    try {
-        return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
-    } catch {
-        return {};
+let payments = [];
+
+async function loadPayments() {
+    const {data, error } = await db
+    .from('payments')
+    .select('id, paid_on, amount, created_at')
+    .order('paid_on', { ascending: false })
+    .order('created_at', { ascending: false });
+
+    if (error) {
+        console.error('Error loading payments:', error.message);
+        return false;
     }
+
+    payments = data.map(row => ({ ...row, amount: Number(row.amount) }));
+    return true;
 }
 
-function saveEarnings(data) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+async function totalsByDay() {
+    const totals = {};
+    for (const p of payments) {
+        const current = totals[p.paid_on] || 0;
+        totals[p.paid_on] = Math.round((current + p.amount) * 100) / 100;
+    }
+    return totals;
 }
 
-function addEarnings(dateStr, amount) {
-    const data = loadEarnings();
-    const current = data[dateStr] || 0;
-    data[dateStr] = Math.round((current + amount) * 100) / 100;
-    saveEarnings(data);
+async function refresh() {
+    const ok = await loadPayments();
+    if (!ok) {
+        entryMessage.textContent = 'Error loading payments. Please try again later.';
+    }
+    renderCalendar();
+    return ok;
 }
 
-document.addEventListener('DOMContentLoaded', renderCalendar);
+async function migrateLocalStorage() {
+    let saved;
+    try {
+        saved = JSON.parse(localStorage.getItem('earnings'));
+    } catch {
+        return;
+    }
+    if (!saved || Object.keys(saved).length === 0) return;
+
+    const rows = Object.entries(saved).map(([paid_on, amount]) => ({ paid_on, amount }));
+    const { error } = await db.from('payments').insert(rows);
+
+    if (error) {
+        console.error('Migration failed, keeping local data:', error.message);
+        return;
+    }
+
+    localStorage.setItem('earnings_backup', JSON.stringify(saved));
+    localStorage.removeItem('earnings');
+    console.log(`Moved ${rows.length} days from localStorage to Supabase.`);
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    await migrateLocalStorage();
+    await refresh();
+});
 
 wageBtn.addEventListener('click', () => {
     wageSection.style.display = 'block';
@@ -105,7 +139,7 @@ const entryMessage = document.getElementById('entryMessage');
 entryDate.value = formatDate(new Date());
 entryDate.max = formatDate(new Date());
 
-entryForm.addEventListener('submit', (event) => {
+entryForm.addEventListener('submit', async (event) => {
     event.preventDefault();
 
     const dateStr = entryDate.value;
@@ -116,13 +150,21 @@ entryForm.addEventListener('submit', (event) => {
         return;
     }
 
-    addEarnings(dateStr, amount);
-    renderCalendar();
+    const addBtn = entryForm.querySelector('button');
+    addBtn.disabled = true;
+    entryMessage.textContent = 'Saving...';
 
-    entryMessage.textContent = `Added $${amount.toFixed(2)} for ${dateStr}.`;
-    entryAmount.value = '';
-    entryAmount.focus();
-
+    try {
+        await addPayment(dateStr, amount);
+        entryAmount.value ='';
+        const ok = await refresh();
+        if (ok) entryMessage.textContent = `Added $${amount.toFixed(2)} for ${dateStr}.`;
+    } catch (error) {
+        console.error('Error adding payment:', error);
+        entryMessage.textContent = `Could not save: ${error.message}`;
+    } finally {
+        addBtn.disabled = false;
+    }
 });
 
 class Stopwatch {
