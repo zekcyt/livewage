@@ -49,7 +49,7 @@ function renderCalendar() {
     calendarGrid.scrollLeft = calendarGrid.scrollWidth;
 }
 
-const db = supabase.createClient(SUBABASE_URL, SUPABASE_KEY);
+const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
 let payments = [];
 
@@ -69,7 +69,15 @@ async function loadPayments() {
     return true;
 }
 
-async function totalsByDay() {
+async function addPayment(dateStr, amount) {
+    const { error } = await db
+        .from('payments')
+        .insert({ paid_on: dateStr, amount: amount });
+
+    if (error) throw error;
+}
+
+function totalsByDay() {
     const totals = {};
     for (const p of payments) {
         const current = totals[p.paid_on] || 0;
