@@ -103,13 +103,139 @@ async function addPayment(dateStr, amount) {
     if (error) throw error;
 }
 
-function totalsByDay() {
+async function updatePayment(id, changes) {
+    const { data, error } = await db
+        .from('payments')
+        .update(changes)
+        .eq('id', id)
+        .select();
+
+    if (error) throw error;
+    if (data.length === 0) throw new Error('Nothing updated, payment not found');
+}
+
+async function deletePayment(id) {
+    const { data, error } = await db
+        .from('payments')
+        .delete()
+        .eq('id', id)
+        .select();
+
+    if (error) throw error;
+    if (data.length === 0) throw new Error('Nothing deleted, payment not found');
+
+}
+
+const SHORT_LIST = 5;
+let showAllEntries = false;
+let editingId = null; // id of the row being edited, if any
+
+const ICONS = {
+    edit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4"/></svg>',
+    delete: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>',
+};
+
+// 'Dec 22', with the year added only for other years
+function shortDate(dateStr) {
+    const d = new Date(`${dateStr}T00:00`);
+    const options = { month: 'short', day: 'numeric' };
+    if (d.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+    return d.toLocaleDateString('en-US', options);
+}
+
+function makeElement(tag, props) {
+    return Object.assign(document.createElement(tag), props);
+}
+
+function entryRow(p) {
+    const item = document.createElement('li');
+    item.append(
+        makeElement('span', { className: 'entry-date', textContent: shortDate(p.paid_on) }),
+        makeElement('span', { className: 'entry-value', textContent: `$${p.amount.toFixed(2)}` })
+    );
+
+    for (const [action, label] of [['edit', 'Edit'], ['delete', 'Delete']]) {
+        const button = makeElement('button', { type: 'button', className: 'entry-icon', title: label });
+        button.setAttribute('aria-label', `${label} ${shortDate(p.paid_on)}`);
+        button.dataset.action = action;
+        button.dataset.id = p.id;
+        button.innerHTML = ICONS[action];
+        item.appendChild(button);
+    }
+    return item;
+}
+
+function editRow(p) {
+    const item = document.createElement('li');
+    const form = makeElement('form', { className: 'entry-edit' });
+    form.append(
+        makeElement('input', { type: 'date', name: 'date', value: p.paid_on, max: formatDate(new Date()), required: true, ariaLabel: 'Date' }),
+        makeElement('input', { type: 'number', name: 'amount', value: p.amount, min: '0.01', step: '0.01', required: true, ariaLabel: 'Amount' }),
+        makeElement('button', { type: 'submit', className: 'entry-action', textContent: 'Save' })
+    );
+    const cancel = makeElement('button', { type: 'button', className: 'entry-action', textContent: 'Cancel' });
+    cancel.dataset.action = 'cancel';
+    form.appendChild(cancel);
+    item.appendChild(form);
+    return item;
+}
+
+function renderEntries() {
+    const list = document.getElementById('entryList');
+    list.innerHTML = '';
+
+    const shown = showAllEntries ? payments : payments.slice(0, SHORT_LIST);
+    for (const p of shown) {
+        list.appendChild(p.id === editingId ? editRow(p) : entryRow(p));
+    }
+
+    const toggle = document.getElementById('toggleEntries');
+    toggle.hidden = payments.length <= SHORT_LIST;
+    toggle.textContent = showAllEntries ? 'Show less' : `Show all (${payments.length})`;
+}
+
+function renderAll() {
+    renderCalendar();
+    renderTotals();
+    renderEntries();
+}
+
+// Summaries: keyFn turns a 'YYYY-MM-DD' date into the group it belongs to.
+// Any view (heatmap, totals, a future graph) can group the same payments its own way.
+function totalsBy(keyFn) {
     const totals = {};
     for (const p of payments) {
-        const current = totals[p.paid_on] || 0;
-        totals[p.paid_on] = Math.round((current + p.amount) * 100) / 100;
+        const key = keyFn(p.paid_on);
+        const current = totals[key] || 0;
+        totals[key] = Math.round((current + p.amount) * 100) / 100;
     }
     return totals;
+}
+
+const dayKey = dateStr => dateStr;
+const monthKey = dateStr => dateStr.slice(0, 7);
+const yearKey = dateStr => dateStr.slice(0, 4);
+
+// Weeks run Monday to Sunday and are named after their Monday
+function weekKey(dateStr) {
+    const d = new Date(`${dateStr}T00:00`);
+    d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+    return formatDate(d);
+}
+
+function totalsByDay() {
+    return totalsBy(dayKey);
+}
+
+// View: totals for the current week, month and year
+function renderTotals() {
+    const today = formatDate(new Date());
+    const periods = [['weekTotal', weekKey], ['monthTotal', monthKey], ['yearTotal', yearKey]];
+
+    for (const [id, keyFn] of periods) {
+        const amount = totalsBy(keyFn)[keyFn(today)] || 0;
+        document.getElementById(id).textContent = `$${amount.toFixed(2)}`;
+    }
 }
 
 async function refresh() {
@@ -117,7 +243,7 @@ async function refresh() {
     if (!ok) {
         entryMessage.textContent = 'Error loading payments. Please try again later.';
     }
-    renderCalendar();
+    renderAll();
     return ok;
 }
 
@@ -184,20 +310,94 @@ entryForm.addEventListener('submit', async (event) => {
         return;
     }
 
-    const addBtn = entryForm.querySelector('button');
+    const addBtn = entryForm.querySelector('button[type="submit"]');
     addBtn.disabled = true;
     entryMessage.textContent = 'Saving...';
 
     try {
         await addPayment(dateStr, amount);
-        entryAmount.value ='';
+        entryAmount.value = '';
         const ok = await refresh();
-        if (ok) entryMessage.textContent = `Added $${amount.toFixed(2)} for ${dateStr}.`;
+        if (ok) entryMessage.textContent = `Added $${amount.toFixed(2)} for ${shortDate(dateStr)}.`;
     } catch (error) {
         console.error('Error adding payment:', error);
         entryMessage.textContent = `Could not save: ${error.message}`;
     } finally {
         addBtn.disabled = false;
+    }
+});
+
+const entryList = document.getElementById('entryList');
+
+document.getElementById('toggleEntries').addEventListener('click', () => {
+    showAllEntries = !showAllEntries;
+    renderEntries();
+});
+
+function stopEdit() {
+    editingId = null;
+    renderEntries();
+}
+
+entryList.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && editingId !== null) stopEdit();
+});
+
+// Saving an edited row
+entryList.addEventListener('submit', async (event) => {
+    event.preventDefault();
+
+    const form = event.target;
+    const dateStr = form.elements.date.value;
+    const amount = parseFloat(form.elements.amount.value);
+    if (!dateStr || !(amount > 0)) return;
+
+    const saveBtn = form.querySelector('button[type="submit"]');
+    saveBtn.disabled = true;
+
+    try {
+        await updatePayment(editingId, { paid_on: dateStr, amount });
+        editingId = null;
+        const ok = await refresh();
+        if (ok) entryMessage.textContent = `Saved $${amount.toFixed(2)} for ${shortDate(dateStr)}.`;
+    } catch (error) {
+        console.error('Error saving payment:', error);
+        entryMessage.textContent = `Could not save: ${error.message}`;
+        saveBtn.disabled = false;
+    }
+});
+
+entryList.addEventListener('click', async (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+
+    if (button.dataset.action === 'cancel') {
+        stopEdit();
+        return;
+    }
+
+    const payment = payments.find(p => String(p.id) === button.dataset.id);
+    if (!payment) return;
+
+    if (button.dataset.action === 'edit') {
+        editingId = payment.id;
+        entryMessage.textContent = '';
+        renderEntries();
+        entryList.querySelector('input[name="amount"]').focus();
+        return;
+    }
+
+    if (!confirm(`Delete $${payment.amount.toFixed(2)} for ${shortDate(payment.paid_on)}?`)) return;
+
+    button.disabled = true;
+    try {
+        await deletePayment(payment.id);
+        const ok = await refresh();
+        if (ok) entryMessage.textContent = 'Entry deleted.';
+    } catch (error) {
+        console.error('Error deleting payment:', error);
+        entryMessage.textContent = `Could not delete: ${error.message}`;
+        button.disabled = false;
     }
 });
 

@@ -80,6 +80,11 @@
                         </div>
                     </div>
                 </section>
+            <dl class="totals">
+                <div><dt>This week</dt><dd id="weekTotal">$0.00</dd></div>
+                <div><dt>This month</dt><dd id="monthTotal">$0.00</dd></div>
+                <div><dt>This year</dt><dd id="yearTotal">$0.00</dd></div>
+            </dl>
             <form id="entryForm" class="entry-form">
                         <label for="entryDate">Add earnings for a day:</label>
                         <div class="entryRow">
@@ -89,6 +94,8 @@
                         </div>
                         <p id="entryMessage" class="entry-message"></p>
                     </form>
+            <ul id="entryList" class="entry-list"></ul>
+            <button type="button" id="toggleEntries" class="toggle-entries" hidden></button>
         </div>
 
     </main>
