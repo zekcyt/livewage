@@ -195,6 +195,8 @@ function renderEntries() {
 }
 
 function renderAll() {
+    renderGoal();
+    renderChart();
     renderCalendar();
     renderTotals();
     renderEntries();
@@ -238,8 +240,139 @@ function renderTotals() {
     }
 }
 
+// ---- Monthly goals (table: goals, one row per 'YYYY-MM') ----
+let goals = {};
+let goalsAvailable = true;
+let editingGoal = false;
+
+async function loadGoals() {
+    const { data, error } = await db.from('goals').select('month, amount');
+
+    goalsAvailable = !error;
+    if (error) {
+        console.error('Error loading goals:', error.message);
+        return;
+    }
+    goals = Object.fromEntries(data.map(row => [row.month, Number(row.amount)]));
+}
+
+async function saveGoal(month, amount) {
+    const { data, error } = await db.from('goals').upsert({ month, amount }).select();
+
+    if (error) throw error;
+    if (data.length === 0) throw new Error('Goal not saved. Check the goals policies.');
+}
+
+// A month without its own goal carries over the latest earlier one
+function goalFor(month) {
+    const latest = Object.keys(goals).filter(m => m <= month).sort().pop();
+    return latest ? goals[latest] : 0;
+}
+
+const money = amount => `$${amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function renderGoal() {
+    const now = new Date();
+    const month = monthKey(formatDate(now));
+    const goal = goalFor(month);
+    const earned = totalsBy(monthKey)[month] || 0;
+
+    document.getElementById('goalTitle').textContent = `${now.toLocaleDateString('en-US', { month: 'long' })} goal`;
+
+    const amountText = document.getElementById('goalAmount');
+    const note = document.getElementById('goalNote');
+    const editButton = document.getElementById('goalEdit');
+    const form = document.getElementById('goalForm');
+    const bar = document.getElementById('goalBar');
+
+    editButton.hidden = !goalsAvailable || editingGoal;
+    editButton.textContent = goal ? 'Change' : 'Set goal';
+    form.hidden = !editingGoal;
+    bar.style.width = goal ? `${Math.min(earned / goal, 1) * 100}%` : '0';
+    amountText.textContent = goal ? `${money(earned)} of ${money(goal)}` : money(earned);
+
+    if (!goalsAvailable) {
+        note.textContent = 'Goals are off. Check the goals table in Supabase.';
+    } else if (!goal) {
+        note.textContent = 'Set a monthly goal to track your progress.';
+    } else if (earned >= goal) {
+        note.textContent = `Goal reached, ${money(earned - goal)} over.`;
+    } else {
+        // days left in the month, counting today
+        const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
+        note.textContent = `${money((goal - earned) / daysLeft)} a day to reach it, ${daysLeft} ${daysLeft === 1 ? 'day' : 'days'} left.`;
+    }
+}
+
+// ---- Graph: earnings by week, month or year ----
+let chartPeriod = 'week';
+
+function chartBuckets(period) {
+    const now = new Date();
+    const buckets = [];
+
+    if (period === 'week') {
+        const monday = new Date(`${weekKey(formatDate(now))}T00:00`);
+        for (let i = 7; i >= 0; i--) {
+            const d = new Date(monday);
+            d.setDate(monday.getDate() - i * 7);
+            buckets.push({ key: formatDate(d), label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) });
+        }
+    } else if (period === 'month') {
+        for (let i = 5; i >= 0; i--) {
+            const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+            buckets.push({ key: monthKey(formatDate(d)), label: d.toLocaleDateString('en-US', { month: 'short' }) });
+        }
+    } else {
+        for (let i = 4; i >= 0; i--) {
+            const year = String(now.getFullYear() - i);
+            buckets.push({ key: year, label: year });
+        }
+    }
+    return buckets;
+}
+
+function renderChart() {
+    const BAR_AREA = 100; // px
+    const keyFns = { week: weekKey, month: monthKey, year: yearKey };
+    const totals = totalsBy(keyFns[chartPeriod]);
+    const buckets = chartBuckets(chartPeriod);
+    const goal = chartPeriod === 'month' ? goalFor(monthKey(formatDate(new Date()))) : 0;
+    const max = Math.max(goal, ...buckets.map(b => totals[b.key] || 0), 1);
+
+    const chart = document.getElementById('chart');
+    chart.innerHTML = '';
+
+    buckets.forEach((bucket, index) => {
+        const value = totals[bucket.key] || 0;
+        const column = makeElement('div', { className: 'chart-column', title: `${bucket.label}: ${money(value)}` });
+        if (index === buckets.length - 1) column.classList.add('current');
+
+        const bar = makeElement('div', { className: 'chart-bar' });
+        bar.style.height = `${Math.round(value / max * BAR_AREA)}px`;
+
+        column.append(
+            makeElement('span', { className: 'chart-value', textContent: value ? `$${Math.round(value).toLocaleString('en-US')}` : '' }),
+            bar,
+            makeElement('span', { className: 'chart-label', textContent: bucket.label })
+        );
+        chart.appendChild(column);
+    });
+
+    if (goal) {
+        const line = makeElement('div', { className: 'chart-goal', title: `Goal: ${money(goal)}` });
+        line.style.bottom = `${Math.round(goal / max * BAR_AREA) + 18}px`; // 18px label row
+        chart.appendChild(line);
+    }
+
+    for (const button of document.querySelectorAll('#chartSwitch button')) {
+        button.classList.toggle('active', button.dataset.period === chartPeriod);
+        button.setAttribute('aria-pressed', button.dataset.period === chartPeriod);
+    }
+}
+
 async function refresh() {
-    const ok = await loadPayments();
+    const [ok] = await Promise.all([loadPayments(), loadGoals()]);
     if (!ok) {
         entryMessage.textContent = 'Error loading payments. Please try again later.';
     }
@@ -398,6 +531,58 @@ entryList.addEventListener('click', async (event) => {
         console.error('Error deleting payment:', error);
         entryMessage.textContent = `Could not delete: ${error.message}`;
         button.disabled = false;
+    }
+});
+
+document.getElementById('chartSwitch').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-period]');
+    if (!button) return;
+    chartPeriod = button.dataset.period;
+    renderChart();
+});
+
+const goalForm = document.getElementById('goalForm');
+const goalInput = document.getElementById('goalInput');
+const goalError = document.getElementById('goalError');
+
+function closeGoalForm() {
+    editingGoal = false;
+    goalError.textContent = '';
+    renderGoal();
+}
+
+document.getElementById('goalEdit').addEventListener('click', () => {
+    editingGoal = true;
+    goalInput.value = goalFor(monthKey(formatDate(new Date()))) || '';
+    renderGoal();
+    goalInput.focus();
+});
+
+document.getElementById('goalCancel').addEventListener('click', closeGoalForm);
+
+goalForm.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') closeGoalForm();
+});
+
+goalForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+
+    const amount = parseFloat(goalInput.value);
+    if (!(amount > 0)) return;
+
+    const saveBtn = goalForm.querySelector('button[type="submit"]');
+    saveBtn.disabled = true;
+
+    try {
+        await saveGoal(monthKey(formatDate(new Date())), amount);
+        await loadGoals();
+        closeGoalForm();
+        renderChart();
+    } catch (error) {
+        console.error('Error saving goal:', error);
+        goalError.textContent = `Could not save: ${error.message}`;
+    } finally {
+        saveBtn.disabled = false;
     }
 });
 
