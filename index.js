@@ -24,6 +24,8 @@ function renderCalendar() {
     const calendarGrid = document.getElementById('calendarGrid');
     if (!calendarGrid) return;
     calendarGrid.innerHTML = '';
+    const calendarMonths = document.getElementById('calendarMonths');
+    calendarMonths.innerHTML = '';
 
     const earningsData = totalsByDay();
     const maxAmount = Math.max(...Object.values(earningsData), 0);
@@ -31,7 +33,13 @@ function renderCalendar() {
     const today = new Date();
     const totalDays = 365;
 
-    for (let i = totalDays - 1; i >= 0; i--) {
+    // Back up to a Monday so every column is a Mon-Sun week and the rows match the day labels
+    const oldest = new Date(today);
+    oldest.setDate(today.getDate() - (totalDays - 1));
+    const daysShown = totalDays + (oldest.getDay() + 6) % 7;
+    const monthStarts = [];
+
+    for (let i = daysShown - 1; i >= 0; i--) {
         const d = new Date(today);
         d.setDate(today.getDate() - i);
 
@@ -45,8 +53,26 @@ function renderCalendar() {
         square.title = `${dateStr}: $${amount.toFixed(2)}`;
 
         calendarGrid.appendChild(square);
+
+        if (i === daysShown - 1 || d.getDate() === 1) {
+            const week = Math.floor((daysShown - 1 - i) / 7);
+            monthStarts.push({ week, name: d.toLocaleString('en-US', { month: 'short' }) });
+        }
     }
-    calendarGrid.scrollLeft = calendarGrid.scrollWidth;
+
+    monthStarts.forEach(({ week, name }, index) => {
+        // Skip a label that would run into the next one
+        const next = monthStarts[index + 1];
+        if (next && next.week - week < 3) return;
+
+        const label = document.createElement('span');
+        label.textContent = name;
+        label.style.gridColumn = week + 1;
+        calendarMonths.appendChild(label);
+    });
+
+    const calendarScroll = calendarGrid.parentElement;
+    calendarScroll.scrollLeft = calendarScroll.scrollWidth;
 }
 
 const db = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -183,6 +209,7 @@ class Stopwatch {
         this.interval = null;
         this.elapsedTime = 0;
         this.wage = 0;
+        this.earned = 0; // earnings from earlier runs, at the rate used then
     }
 
     start() {
@@ -193,11 +220,11 @@ class Stopwatch {
 
         this.hourlyRate();
 
+        this.running = true;
+        this.startTime = Date.now();
         this.interval = setInterval(() => {
             this.updateDisplay();
         }, 10);
-        this.running = true;
-        this.startTime = Date.now();
         console.log("stopwatch started");
     }
 
@@ -207,6 +234,9 @@ class Stopwatch {
             return;
         }
         this.endTime = Date.now();
+        this.updateDisplay();
+        this.elapsedTime += this.endTime - this.startTime;
+        this.earned += (this.endTime - this.startTime) / (1000 * 60 * 60) * this.wage;
         this.running = false;
         clearInterval(this.interval);
         const duration = (this.endTime - this.startTime) / 1000; 
@@ -221,6 +251,7 @@ class Stopwatch {
         this.startTime = 0;
         this.endTime = 0;
         this.elapsedTime = 0;
+        this.earned = 0;
 
         document.getElementById('hr').textContent = "00";
         document.getElementById('min').textContent = "00";
@@ -241,9 +272,9 @@ class Stopwatch {
     }
 
     updateDisplay() {
-        const elapsed = Date.now() - this.startTime;
-        const hoursWorked = elapsed / (1000 * 60 * 60)
-        const earnings = hoursWorked * this.wage;
+        const currentRun = Date.now() - this.startTime;
+        const elapsed = this.elapsedTime + currentRun;
+        const earnings = this.earned + currentRun / (1000 * 60 * 60) * this.wage;
 
         document.getElementById('earnings').textContent =
             earnings.toFixed(2);
